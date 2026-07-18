@@ -1,0 +1,789 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Парсер ИИ | antonov-ai.ru</title>
+  <meta name="description" content="Лента публичных AI-вакансий с автоклассификацией: Habr Career → дедупликация → free-LLM в JSON-mode → фильтры по стеку и зарплате.">
+  <link rel="canonical" href="https://antonov-ai.ru/agents/parser/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Парсер ИИ | antonov-ai.ru">
+  <meta property="og:description" content="Лента AI-вакансий из публичных источников с фильтрами по стеку и зарплате. Web scraping + structured outputs + cron в коде.">
+  <meta property="og:url" content="https://antonov-ai.ru/agents/parser/">
+  <meta property="og:image" content="https://antonov-ai.ru/assets/og-preview.svg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #07080f;
+      color: #f4f1ea;
+      --bg: #07080f;
+      --panel: rgba(12, 15, 26, 0.72);
+      --panel-strong: rgba(12, 15, 26, 0.88);
+      --line: rgba(219, 232, 236, 0.14);
+      --line-strong: rgba(219, 232, 236, 0.26);
+      --text: #f4f1ea;
+      --muted: rgba(244, 241, 234, 0.74);
+      --muted-strong: rgba(244, 241, 234, 0.86);
+      --cyan: #ffffff;
+      --amber: #ffffff;
+      --soft-green: #ffffff;
+      --danger: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      min-height: 100vh; min-height: 100dvh;
+      margin: 0;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(255, 255, 255, 0.12), transparent 30%),
+        radial-gradient(circle at 86% 76%, rgba(255, 255, 255, 0.09), transparent 34%),
+        var(--bg);
+      color: var(--text);
+      opacity: 1;
+      transition: opacity 360ms ease, transform 360ms ease;
+    }
+    body.is-leaving { opacity: 0; transform: scale(0.988); }
+    a { color: inherit; }
+    button, input, textarea, select { font: inherit; color: inherit; }
+
+    #neural-canvas {
+      position: fixed; inset: 0; z-index: 0;
+      width: 100%; height: 100%;
+      pointer-events: none; opacity: 0.32;
+    }
+
+    .shell {
+      position: relative; z-index: 1;
+      width: min(1100px, 100%);
+      min-height: 100vh; min-height: 100dvh;
+      margin: 0 auto;
+      padding: clamp(18px, 4vw, 34px);
+      display: grid;
+      grid-template-rows: auto auto auto auto auto;
+      gap: clamp(18px, 3vw, 26px);
+    }
+
+    .topbar { display: flex; align-items: center; gap: 14px; }
+    .back-button {
+      position: relative;
+      min-height: 42px;
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 0 16px;
+      border: 1px solid rgba(255, 255, 255, 0.42);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 720;
+      line-height: 1;
+      transition: background 220ms ease, border-color 220ms ease, transform 220ms ease;
+    }
+    .back-button:hover, .back-button:focus-visible {
+      border-color: rgba(255, 255, 255, 0.78);
+      background: rgba(255, 255, 255, 0.16);
+      transform: translateY(-1px);
+      outline: none;
+    }
+    .back-arrow {
+      width: 14px; height: 14px;
+      border-left: 1.6px solid currentColor;
+      border-bottom: 1.6px solid currentColor;
+      transform: rotate(45deg);
+      margin-right: 2px;
+    }
+
+    .header { display: grid; gap: 10px; }
+    h1 {
+      margin: 0;
+      font-size: clamp(2.2rem, 5.4vw, 3.6rem);
+      line-height: 1; font-weight: 780;
+    }
+    .matrix-text {
+      display: inline-block;
+      font-variant-ligatures: none;
+      white-space: nowrap;
+      transition: color 220ms ease, text-shadow 220ms ease;
+    }
+    .matrix-text.is-morphing { text-shadow: 0 0 6px rgba(255, 255, 255, 0.1); }
+    .lede {
+      margin: 0;
+      color: var(--muted);
+      font-size: clamp(0.98rem, 1.7vw, 1.06rem);
+      line-height: 1.55;
+      max-width: 800px;
+    }
+
+    .status-strip {
+      display: flex; flex-wrap: wrap;
+      gap: 10px 18px;
+      padding: 10px 14px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      font-size: 0.88rem;
+      color: var(--muted-strong);
+    }
+    .status-strip strong { color: var(--cyan); font-weight: 720; }
+    .status-strip .pill-error { color: var(--danger); }
+    .status-strip .pill-warn { color: var(--amber); }
+
+    .panel {
+      padding: 18px 20px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+    }
+    .panel h2 {
+      margin: 0 0 12px;
+      font-size: 1rem;
+      font-weight: 760;
+      color: var(--cyan);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .panel p, .panel li { color: var(--muted-strong); line-height: 1.6; font-size: 0.96rem; }
+    .panel ol, .panel ul { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+
+    .filters {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+    .filter-row {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    }
+    .filter-row .label {
+      font-size: 0.78rem;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      font-weight: 720;
+      margin-right: 4px;
+    }
+    .chip {
+      display: inline-block;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 0.84rem;
+      border: 1px solid var(--line-strong);
+      background: rgba(0, 0, 0, 0.18);
+      color: var(--muted-strong);
+      cursor: pointer;
+      transition: border-color 200ms ease, background 200ms ease, color 200ms ease;
+      user-select: none;
+    }
+    .chip:hover { border-color: rgba(255, 255, 255, 0.5); color: var(--text); }
+    .chip.is-active {
+      border-color: rgba(255, 255, 255, 0.78);
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+    }
+
+    .selects { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .selects select, .selects input[type=number] {
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+      background: rgba(0, 0, 0, 0.28);
+      color: var(--text);
+      font-size: 0.9rem;
+      min-width: 140px;
+    }
+    .selects select:focus, .selects input:focus {
+      outline: none;
+      border-color: rgba(255, 255, 255, 0.7);
+    }
+
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      padding: 8px 14px;
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.1);
+      color: #ffffff;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      font-size: 0.86rem;
+      cursor: pointer;
+      transition: background 200ms ease, border-color 200ms ease;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.2); border-color: rgba(255, 255, 255, 0.78); }
+    .btn.btn-ghost {
+      border-color: var(--line-strong);
+      background: transparent;
+      color: var(--muted-strong);
+    }
+    .btn.btn-ghost:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.5); }
+    .btn:disabled { opacity: 0.6; cursor: progress; }
+
+    .feed-meta {
+      display: flex; align-items: baseline; gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .feed-meta strong { color: var(--cyan); font-weight: 720; }
+
+    .vacancies { display: grid; gap: 12px; }
+    .vacancy {
+      display: grid;
+      gap: 8px;
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.16);
+      transition: border-color 200ms ease, background 200ms ease;
+    }
+    .vacancy:hover { border-color: rgba(255, 255, 255, 0.45); background: rgba(0, 0, 0, 0.24); }
+
+    .vacancy-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; }
+    .vacancy-title {
+      font-size: 1.02rem;
+      font-weight: 720;
+      color: var(--text);
+      text-decoration: none;
+      flex: 1 1 280px;
+      min-width: 0;
+    }
+    .vacancy-title:hover { color: var(--cyan); }
+    .vacancy-salary {
+      font-variant-numeric: tabular-nums;
+      color: var(--soft-green);
+      font-size: 0.92rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .vacancy-meta {
+      display: flex; flex-wrap: wrap; gap: 6px 14px;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    .vacancy-meta .source-tag {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--cyan);
+      font-size: 0.74rem;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      font-weight: 720;
+    }
+    .vacancy-summary {
+      font-size: 0.92rem;
+      color: var(--muted-strong);
+      line-height: 1.5;
+    }
+    .vacancy-stack { display: flex; flex-wrap: wrap; gap: 6px; }
+    .stack-tag {
+      font-size: 0.76rem;
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--line-strong);
+      background: rgba(0, 0, 0, 0.28);
+      color: var(--muted-strong);
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    .seniority-tag {
+      font-size: 0.76rem;
+      padding: 1px 7px;
+      border-radius: 4px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      font-weight: 720;
+      color: var(--amber);
+      border: 1px solid rgba(255, 255, 255, 0.4);
+      background: rgba(255, 255, 255, 0.06);
+    }
+    .seniority-tag.seniority-senior, .seniority-tag.seniority-lead { color: var(--soft-green); border-color: rgba(255, 255, 255, 0.4); background: rgba(255, 255, 255, 0.06); }
+    .seniority-tag.seniority-junior, .seniority-tag.seniority-intern { color: var(--cyan); border-color: rgba(255, 255, 255, 0.4); background: rgba(255, 255, 255, 0.06); }
+    .seniority-tag.seniority-unknown { color: var(--muted); border-color: var(--line); background: transparent; }
+
+    .empty-state, .loading-state {
+      padding: 26px;
+      border: 1px dashed var(--line-strong);
+      border-radius: 10px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+    .error-state {
+      padding: 14px 16px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.32);
+      color: #ffffff;
+      font-size: 0.92rem;
+    }
+
+    @media (max-width: 760px) {
+      .vacancy-head { gap: 6px 10px; }
+      .selects select, .selects input[type=number] { min-width: 0; flex: 1 1 130px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      body { transition: none; }
+    }
+  </style>
+  <link rel="stylesheet" href="/assets/neural-background.css">
+  <script src="/assets/neural-background.js" defer></script>
+  <script src="/assets/matrix-text.js" defer></script>
+  <script src="/assets/quota-banner.js" defer></script>
+</head>
+<body>
+  <canvas id="neural-canvas" aria-hidden="true" data-neural-pointer="false"></canvas>
+
+  <main class="shell">
+    <header class="topbar">
+      <a class="back-button" href="https://antonov-ai.ru/" data-smooth-link>
+        <span class="back-arrow" aria-hidden="true"></span>
+        <span>antonov-ai.ru</span>
+      </a>
+    </header>
+
+    <section class="header">
+      <h1 aria-label="Парсер ИИ">
+        <span class="matrix-text" data-matrix-variants="Парсер ИИ|AI Parser" aria-hidden="true">Парсер ИИ</span>
+      </h1>
+      <p class="lede">Каждые несколько часов парсер обходит публичную ленту Habr Career по AI-запросам, дедуплицирует находки и прогоняет каждую новую вакансию через free-LLM в JSON-mode: категория, грейд, стек, оценка зарплаты. Результат — фильтруемая лента ниже плюс еженедельный markdown-дайджест. Адаптер hh.ru есть в коде, но в v1 выключен: с 2026 года их API требует OAuth-токен.</p>
+      <div class="status-strip" id="statusStrip" aria-live="polite">
+        <span>хранилище: <strong id="statusStore">…</strong></span>
+        <span>runner: <strong id="statusRunner">…</strong></span>
+        <span>модель: <strong id="statusModel">…</strong></span>
+        <span>вакансий: <strong id="statusTotal">…</strong></span>
+        <span>обновлено: <strong id="statusUpdated">…</strong></span>
+        <span>бюджет LLM: <strong id="statusBudget">…</strong></span>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="filtersHeading">
+      <h2 id="filtersHeading">Фильтры</h2>
+      <div class="filters">
+        <div class="filter-row" id="categoryRow">
+          <span class="label">категория</span>
+          <span class="chip is-active" data-category="">все</span>
+        </div>
+        <div class="filter-row" id="stackRow">
+          <span class="label">стек</span>
+          <span class="chip is-active" data-stack="">все</span>
+        </div>
+        <div class="filter-row selects">
+          <span class="label">грейд</span>
+          <select id="seniorityFilter">
+            <option value="">любой</option>
+            <option value="intern">intern</option>
+            <option value="junior">junior</option>
+            <option value="middle">middle</option>
+            <option value="senior">senior</option>
+            <option value="lead">lead</option>
+          </select>
+          <span class="label">источник</span>
+          <select id="sourceFilter">
+            <option value="">любой</option>
+          </select>
+          <span class="label">от ₽/мес</span>
+          <input id="minSalaryFilter" type="number" min="0" step="10000" placeholder="не важно">
+        </div>
+        <div class="actions">
+          <button type="button" class="btn" id="applyBtn">Обновить</button>
+          <button type="button" class="btn btn-ghost" id="resetBtn">Сбросить</button>
+          <a class="btn btn-ghost" id="digestBtn" href="/api/agents/parser/digest.md?days=7" download>Скачать дайджест .md</a>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="feedHeading">
+      <div class="feed-meta">
+        <h2 id="feedHeading" style="margin: 0; font-size: 1rem; font-weight: 760; color: var(--cyan); letter-spacing: 0.04em; text-transform: uppercase;">Лента вакансий</h2>
+        <span>показано: <strong id="feedCount">0</strong></span>
+        <span id="feedFilters"></span>
+      </div>
+      <div id="vacanciesContainer">
+        <div class="loading-state">Загрузка ленты…</div>
+      </div>
+    </section>
+
+    <section aria-label="Как это работает">
+      <div class="panel">
+        <h2>Как это работает</h2>
+        <p><strong>Простая идея.</strong> Представьте, что у вас в подписках открыто 10 досок с вакансиями, и каждое утро вы их пробегаете глазами в поисках AI-вакансий. Парсер делает то же самое, только без вас: ходит по публичной RSS Habr Career каждые несколько часов, складывает свежие вакансии в собственную базу, не дублируя одну и ту же ссылку, и просит free-LLM расставить ярлыки — «это AI-инженер middle, стек python+rag+langchain, зарплата выше среднего». Готовая лента — внизу, с фильтрами.</p>
+        <ol>
+          <li>Источник сейчас один: публичная RSS Habr Career <code>career.habr.com/vacancies/rss</code>. Адаптер для официального API <a href="https://api.hh.ru/" target="_blank" rel="noopener">api.hh.ru</a> написан и лежит в коде, но в v1 выключен — с 2026 года их API на чтение тоже требует OAuth-регистрацию приложения. Telegram-каналы и geekjob — в roadmap.</li>
+          <li>Каждая найденная вакансия сохраняется в Postgres (одна таблица <code>parser_vacancies</code>). Дедупликация — по уникальному <code>source_url</code>: одна вакансия не классифицируется дважды.</li>
+          <li>Раз в N часов (по умолчанию 4) runner просыпается, фетчит все запросы со всех адаптеров с вежливой паузой 600ms между запросами, потом берёт до 25 неклассифицированных вакансий и шлёт каждую free-LLM через OpenRouter с <code>response_format: json_object</code>. Невалидный JSON помечается ошибкой и пробуется ещё раз на следующем тике.</li>
+          <li>Cost guard: дневной бюджет 200 LLM-вызовов (UTC-сутки). Если он исчерпан — новые вакансии лежат непомеченные до следующих суток. Счётчик виден в шапке.</li>
+          <li>Полные тексты вакансий не сохраняются — только заголовок, работодатель, зарплата, ссылка и AI-сводка. Хотите подробности — ссылка ведёт на оригинал.</li>
+        </ol>
+      </div>
+      <div class="panel" style="margin-top: 14px;">
+        <h2>Стек и ограничения</h2>
+        <ul>
+          <li>Хранилище: Postgres рядом с RAG/flow/assistant. Тот же отход от изначального плана (SQLite), что и в Flow: ради двух таблиц не хочется заводить native-модуль на VPS.</li>
+          <li>Расписание: in-process <code>setInterval</code> в том же Node-процессе, что обслуживает остальные агенты. Без systemd-timer-а — единый деплой, единые логи, единый рестарт.</li>
+          <li>Источники в v1: career.habr.com RSS (активный) и hh.ru API (выключен — 403 без OAuth). Если адаптер упал — остальные продолжают работать; ошибка пишется в <code>parser_runs.errors</code>, видна оператору. Чтобы вернуть hh.ru — зарегистрировать приложение на <code>dev.hh.ru/admin</code>, добавить access_token в адаптер и вернуть «hh» в <code>parser-queries.json</code>.</li>
+          <li>Классификатор: free-LLM из OpenRouter в JSON-mode + fallback-модель при сбое. Категории, грейды, salary-band — фиксированные ENUM-ы, всё, что вне списка, нормализуется до значений-дефолтов.</li>
+          <li>Что НЕ делает в v1: не парсит полный текст вакансий, не пишет работодателю, не сохраняет резюме посетителя, не интегрируется с Telegram-каналами через скрейпинг <code>t.me/s/</code>. Это всё — отдельные кейсы.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (sel) => document.querySelector(sel);
+    const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+    const STATUS_URL = '/api/agents/parser/status';
+    const FEED_URL = '/api/agents/parser/feed.json';
+    const DIGEST_URL = '/api/agents/parser/digest.md';
+
+    const categoryRow = $('#categoryRow');
+    const stackRow = $('#stackRow');
+    const seniorityFilter = $('#seniorityFilter');
+    const sourceFilter = $('#sourceFilter');
+    const minSalaryFilter = $('#minSalaryFilter');
+    const applyBtn = $('#applyBtn');
+    const resetBtn = $('#resetBtn');
+    const digestBtn = $('#digestBtn');
+    const vacanciesContainer = $('#vacanciesContainer');
+    const feedCountEl = $('#feedCount');
+    const feedFiltersEl = $('#feedFilters');
+
+    const CURRENCY = { RUR: '₽', RUB: '₽', USD: '$', EUR: '€', KZT: '₸' };
+
+    document.querySelectorAll('[data-smooth-link]').forEach((link) => {
+      link.addEventListener('click', (event) => {
+        if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const href = link.getAttribute('href');
+        if (!href || href.startsWith('#')) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        event.preventDefault();
+        document.body.classList.add('is-leaving');
+        window.setTimeout(() => { window.location.href = href; }, 220);
+      });
+    });
+    window.addEventListener('pageshow', () => document.body.classList.remove('is-leaving'));
+
+    if (typeof window.initMatrixText === 'function') {
+      window.initMatrixText();
+    } else {
+      window.addEventListener('matrix-text:ready', () => window.initMatrixText && window.initMatrixText());
+    }
+
+    function fmtSalary(v) {
+      if (!Number.isFinite(v.salaryFrom) && !Number.isFinite(v.salaryTo)) return '';
+      const cur = CURRENCY[v.salaryCurrency] || v.salaryCurrency || '';
+      const from = Number.isFinite(v.salaryFrom) ? v.salaryFrom.toLocaleString('ru-RU') : '';
+      const to = Number.isFinite(v.salaryTo) ? v.salaryTo.toLocaleString('ru-RU') : '';
+      if (from && to) return `${from}–${to} ${cur}`.trim();
+      if (from) return `от ${from} ${cur}`.trim();
+      if (to) return `до ${to} ${cur}`.trim();
+      return '';
+    }
+
+    function fmtDate(iso) {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' });
+    }
+
+    function fmtDateTime(iso) {
+      if (!iso) return '—';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '—';
+      return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    }
+
+    function escapeHtml(s) {
+      return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    }
+
+    function renderStatusError(strip) {
+      strip.querySelectorAll('strong').forEach((el) => {
+        el.textContent = '—';
+        el.classList.add('pill-error');
+      });
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await fetch(STATUS_URL, { headers: { Accept: 'application/json' } });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const counts = data.store?.counts || {};
+        const runner = data.runner || {};
+        const budget = data.budget || {};
+        $('#statusStore').textContent = data.store?.ready ? 'ok' : (data.store?.configured ? 'init' : 'не сконфигурирован');
+        $('#statusRunner').textContent = runner.enabled ? (runner.inflight ? 'тик…' : 'ждёт следующий тик') : 'выключен';
+        $('#statusModel').textContent = data.route?.primaryModel || '—';
+        $('#statusTotal').textContent = `${counts.relevant ?? 0} релевантных / ${counts.classified ?? 0} классифицированы / ${counts.total ?? 0} всего`;
+        $('#statusUpdated').textContent = fmtDateTime(counts.lastFetchedAt || runner.lastSuccessAt);
+        const used = budget.usedToday ?? 0;
+        const limit = budget.dailyLimit ?? 0;
+        const budgetEl = $('#statusBudget');
+        budgetEl.textContent = `${used}/${limit}`;
+        if (limit > 0 && used >= limit) budgetEl.classList.add('pill-error');
+        else if (limit > 0 && used >= limit * 0.8) budgetEl.classList.add('pill-warn');
+        renderCategoryChips(data.store?.categories || []);
+        renderStackChips(data.store?.stacks || []);
+        renderSourceOptions(data.sources || []);
+        return data;
+      } catch (error) {
+        renderStatusError($('#statusStrip'));
+        return null;
+      }
+    }
+
+    function renderCategoryChips(categories) {
+      const existing = categoryRow.querySelectorAll('.chip');
+      existing.forEach((c, i) => { if (i > 0) c.remove(); });
+      const allChip = categoryRow.querySelector('.chip[data-category=""]');
+      const top = (categories || []).slice(0, 12);
+      for (const c of top) {
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        chip.dataset.category = c.category;
+        chip.textContent = `${c.category} · ${c.total}`;
+        chip.addEventListener('click', () => {
+          categoryRow.querySelectorAll('.chip').forEach((x) => x.classList.remove('is-active'));
+          chip.classList.add('is-active');
+          loadFeed();
+        });
+        categoryRow.appendChild(chip);
+      }
+    }
+
+    function renderSourceOptions(sources) {
+      // Сохраняем «любой» (value=""), убираем остальное и добавляем актуальные.
+      const current = sourceFilter.value;
+      const options = sourceFilter.querySelectorAll('option');
+      options.forEach((opt, i) => { if (i > 0) opt.remove(); });
+      for (const s of sources) {
+        const opt = document.createElement('option');
+        opt.value = s.id;
+        opt.textContent = s.label || s.id;
+        sourceFilter.appendChild(opt);
+      }
+      // Если выбранное значение уже не в списке — сбрасываем на «любой».
+      if (current && !sources.some((s) => s.id === current)) {
+        sourceFilter.value = '';
+      } else if (current) {
+        sourceFilter.value = current;
+      }
+    }
+
+    function renderStackChips(stacks) {
+      // Очищаем все chips, кроме "все"
+      const existing = stackRow.querySelectorAll('.chip');
+      existing.forEach((c, i) => { if (i > 0) c.remove(); });
+      const top = (stacks || []).slice(0, 12);
+      for (const s of top) {
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        chip.dataset.stack = s.stack;
+        chip.textContent = `${s.stack} · ${s.total}`;
+        chip.addEventListener('click', () => {
+          stackRow.querySelectorAll('.chip').forEach((c) => c.classList.remove('is-active'));
+          chip.classList.add('is-active');
+          loadFeed();
+        });
+        stackRow.appendChild(chip);
+      }
+      const allChip = stackRow.querySelector('.chip[data-stack=""]');
+      allChip?.addEventListener('click', () => {
+        stackRow.querySelectorAll('.chip').forEach((c) => c.classList.remove('is-active'));
+        allChip.classList.add('is-active');
+        loadFeed();
+      }, { once: false });
+    }
+
+    function getActiveFilters() {
+      const activeStackChip = stackRow.querySelector('.chip.is-active');
+      const stack = activeStackChip ? (activeStackChip.dataset.stack || '') : '';
+      const activeCategoryChip = categoryRow.querySelector('.chip.is-active');
+      const category = activeCategoryChip ? (activeCategoryChip.dataset.category || '') : '';
+      const seniority = seniorityFilter.value || '';
+      const source = sourceFilter.value || '';
+      const minSalaryRaw = minSalaryFilter.value;
+      const minSalary = minSalaryRaw ? Number(minSalaryRaw) : null;
+      return { stack, category, seniority, source, minSalary };
+    }
+
+    function buildFeedUrl() {
+      const f = getActiveFilters();
+      const url = new URL(FEED_URL, window.location.origin);
+      if (f.stack) url.searchParams.set('stack', f.stack);
+      if (f.category) url.searchParams.set('category', f.category);
+      if (f.seniority) url.searchParams.set('seniority', f.seniority);
+      if (f.source) url.searchParams.set('source', f.source);
+      if (Number.isFinite(f.minSalary) && f.minSalary > 0) url.searchParams.set('minSalary', String(f.minSalary));
+      url.searchParams.set('limit', '60');
+      return url.toString();
+    }
+
+    async function loadFeed() {
+      vacanciesContainer.innerHTML = '<div class="loading-state">Загрузка ленты…</div>';
+      try {
+        const res = await fetch(buildFeedUrl(), { headers: { Accept: 'application/json' } });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body?.error?.message || ('HTTP ' + res.status));
+        }
+        const data = await res.json();
+        renderFeed(data);
+      } catch (error) {
+        vacanciesContainer.innerHTML = `<div class="error-state">Не удалось загрузить ленту: ${escapeHtml(error.message)}</div>`;
+        feedCountEl.textContent = '0';
+      }
+    }
+
+    function renderFeed(data) {
+      const items = data.items || [];
+      feedCountEl.textContent = String(items.length);
+      const f = data.filters || {};
+      const parts = [];
+      if (f.category) parts.push(`категория: ${f.category}`);
+      if (f.stack) parts.push(`стек: ${f.stack}`);
+      if (f.seniority) parts.push(`грейд: ${f.seniority}`);
+      if (f.source) parts.push(`источник: ${f.source}`);
+      if (f.minSalary) parts.push(`зарплата от ${Number(f.minSalary).toLocaleString('ru-RU')}`);
+      feedFiltersEl.textContent = parts.length ? '· ' + parts.join(' · ') : '';
+
+      if (!items.length) {
+        vacanciesContainer.innerHTML = '<div class="empty-state">Под текущие фильтры пока ничего не подходит. Попробуйте сбросить фильтры или дождаться следующего тика парсера.</div>';
+        return;
+      }
+
+      vacanciesContainer.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      for (const v of items) {
+        frag.appendChild(buildCard(v));
+      }
+      vacanciesContainer.appendChild(frag);
+    }
+
+    function buildCard(v) {
+      const card = document.createElement('article');
+      card.className = 'vacancy';
+
+      const head = document.createElement('div');
+      head.className = 'vacancy-head';
+      const title = document.createElement('a');
+      title.className = 'vacancy-title';
+      title.href = v.sourceUrl;
+      title.target = '_blank';
+      title.rel = 'noopener noreferrer';
+      title.textContent = v.title || '(без названия)';
+      head.appendChild(title);
+
+      const salaryText = fmtSalary(v);
+      if (salaryText) {
+        const salaryEl = document.createElement('span');
+        salaryEl.className = 'vacancy-salary';
+        salaryEl.textContent = salaryText;
+        head.appendChild(salaryEl);
+      }
+      card.appendChild(head);
+
+      const meta = document.createElement('div');
+      meta.className = 'vacancy-meta';
+      const sourceLabel = v.source === 'hh' ? 'hh.ru' : (v.source === 'habr' ? 'Habr Career' : v.source);
+      const sourceTag = document.createElement('span');
+      sourceTag.className = 'source-tag';
+      sourceTag.textContent = sourceLabel;
+      meta.appendChild(sourceTag);
+
+      const cls = v.classification || {};
+      if (cls.seniority && cls.seniority !== 'unknown') {
+        const sEl = document.createElement('span');
+        sEl.className = 'seniority-tag seniority-' + cls.seniority;
+        sEl.textContent = cls.seniority;
+        meta.appendChild(sEl);
+      }
+      if (cls.category && cls.category !== 'другое') {
+        const catEl = document.createElement('span');
+        catEl.textContent = cls.category;
+        meta.appendChild(catEl);
+      }
+      if (v.employer) {
+        const e = document.createElement('span');
+        e.textContent = v.employer;
+        meta.appendChild(e);
+      }
+      if (v.area) {
+        const a = document.createElement('span');
+        a.textContent = v.area;
+        meta.appendChild(a);
+      }
+      const pubDate = fmtDate(v.publishedAt || v.fetchedAt);
+      if (pubDate) {
+        const d = document.createElement('span');
+        d.textContent = pubDate;
+        meta.appendChild(d);
+      }
+      card.appendChild(meta);
+
+      const summaryText = cls.summary || v.snippet;
+      if (summaryText) {
+        const s = document.createElement('p');
+        s.className = 'vacancy-summary';
+        s.textContent = summaryText;
+        card.appendChild(s);
+      }
+
+      const stack = Array.isArray(cls.stack) ? cls.stack : [];
+      if (stack.length) {
+        const wrap = document.createElement('div');
+        wrap.className = 'vacancy-stack';
+        for (const t of stack) {
+          const tag = document.createElement('span');
+          tag.className = 'stack-tag';
+          tag.textContent = t;
+          wrap.appendChild(tag);
+        }
+        card.appendChild(wrap);
+      }
+      return card;
+    }
+
+    applyBtn.addEventListener('click', () => loadFeed());
+    resetBtn.addEventListener('click', () => {
+      stackRow.querySelectorAll('.chip').forEach((c) => c.classList.remove('is-active'));
+      stackRow.querySelector('.chip[data-stack=""]')?.classList.add('is-active');
+      categoryRow.querySelectorAll('.chip').forEach((c) => c.classList.remove('is-active'));
+      categoryRow.querySelector('.chip[data-category=""]')?.classList.add('is-active');
+      seniorityFilter.value = '';
+      sourceFilter.value = '';
+      minSalaryFilter.value = '';
+      loadFeed();
+    });
+    [seniorityFilter, sourceFilter].forEach((el) => el.addEventListener('change', () => loadFeed()));
+    minSalaryFilter.addEventListener('change', () => loadFeed());
+    minSalaryFilter.addEventListener('keyup', (e) => { if (e.key === 'Enter') loadFeed(); });
+
+    stackRow.querySelector('.chip[data-stack=""]').addEventListener('click', (e) => {
+      stackRow.querySelectorAll('.chip').forEach((c) => c.classList.remove('is-active'));
+      e.currentTarget.classList.add('is-active');
+      loadFeed();
+    });
+    categoryRow.querySelector('.chip[data-category=""]').addEventListener('click', (e) => {
+      categoryRow.querySelectorAll('.chip').forEach((c) => c.classList.remove('is-active'));
+      e.currentTarget.classList.add('is-active');
+      loadFeed();
+    });
+
+    (async function init() {
+      await loadStatus();
+      await loadFeed();
+      // Авто-обновление статуса раз в 60с (без перезагрузки ленты).
+      setInterval(loadStatus, 60_000);
+    })();
+  </script>
+</body>
+</html>
