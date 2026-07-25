@@ -4,7 +4,11 @@
 
 *A scheduled vacancy parser with LLM classification: public feeds in, a filterable job feed and a weekly markdown digest out.*
 
-[Живое демо](https://antonov-ai.ru/agents/parser/) · Node >= 18 · MIT
+[![CI](https://github.com/HippocampusEvolve/ai-vacancy-parser/actions/workflows/ci.yml/badge.svg)](https://github.com/HippocampusEvolve/ai-vacancy-parser/actions/workflows/ci.yml)
+[![Node >= 18](https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=white)](.nvmrc)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+[Живое демо](https://antonov-ai.ru/agents/parser/)
 
 ![preview](docs/preview.png)
 
