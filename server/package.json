@@ -1,6 +1,25 @@
 {
   "name": "ai-vacancy-parser",
   "version": "1.0.0",
+  "description": "Парсер вакансий: сбор по расписанию -> LLM-классификация -> лента и markdown-дайджест. Демо: antonov-ai.ru/agents/parser",
+  "keywords": [
+    "classification",
+    "job-search",
+    "llm",
+    "nodejs",
+    "parser",
+    "postgresql"
+  ],
+  "homepage": "https://antonov-ai.ru/agents/parser/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HippocampusEvolve/ai-vacancy-parser.git"
+  },
+  "bugs": {
+    "url": "https://github.com/HippocampusEvolve/ai-vacancy-parser/issues"
+  },
+  "author": "Anton Antonov",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=18"
